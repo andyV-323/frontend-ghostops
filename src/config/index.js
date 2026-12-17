@@ -22,6 +22,10 @@ import { PROVINCE_TERRAIN } from "./provinceTerrain";
 import { PROVINCE_RESTRICTIONS } from "./provinceRestrictions";
 import { STATUS, SOURCE } from "../utils/Restrictions";
 import { HELMET_TYPE, VEST_TYPE, BELT_TYPE } from "./gear";
+import { AUROA } from "./Locations";
+import { GOLEM } from "./GolemLocations";
+import { PROVINCE } from "./AuroaProvinces";
+import { SECTORS } from "./GolemSectors";
 
 // WEAPONS is kept as an alias for WEAPON_TYPES so existing imports don't break
 const WEAPONS = WEAPON_TYPES;
@@ -56,4 +60,8 @@ export {
 	HELMET_TYPE,
 	VEST_TYPE,
 	BELT_TYPE,
+	AUROA,
+	GOLEM,
+	PROVINCE,
+	SECTORS,
 };

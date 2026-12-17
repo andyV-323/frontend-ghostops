@@ -42,14 +42,20 @@ import {
 } from "@/utils/missionSchema";
 import { encodeMission, decodeMission } from "@/utils/missionCodec";
 import { PROVINCES } from "@/config/provinces";
-import {
-	WEAPONS_BY_TYPE,
-	WEAPON_TYPES,
-	WEAPON_COMPATIBILITY,
-} from "@/config/weapons";
 import { ITEMS } from "@/config/items";
 import { PERKS } from "@/config/perks";
 import { GARAGE } from "@/config/garage";
+import {
+	cls,
+	slugify,
+	labelCls,
+	secondaryBtnCls,
+	Field,
+	SectionHeader,
+	IconBtn,
+	CheckGrid,
+	WeaponSlotPicker,
+} from "@/components/opsui";
 
 const DRAFT_KEY = "ghostops_ops_draft";
 const SAVES_KEY = "ghostops_ops_saves";
@@ -61,16 +67,6 @@ function readSaves() {
 		return {};
 	}
 }
-
-// ── helpers ──────────────────────────────────────────────────────────────
-const cls = (...args) => args.filter(Boolean).join(" ");
-
-const slugify = (name) =>
-	(name || "")
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "")
-		.slice(0, 60) || "mission";
 
 // Best-effort — the share link works fine on its own if this fails
 // (no token configured, network error, backend down, etc.).
@@ -87,126 +83,6 @@ async function shortenLink(url, alias) {
 	} catch {
 		return null;
 	}
-}
-
-const labelCls = "block text-sm font-medium text-gray-400 mb-2";
-const secondaryBtnCls =
-	"text-sm font-medium px-3 py-1.5 rounded-lg border border-lines text-fontz hover:bg-highlight hover:text-white transition-colors";
-const chipCls =
-	"py-2 px-1 border rounded-sm font-mono text-[10px] tracking-widest uppercase transition-all";
-const chipActiveCls = "border-btn/50 bg-btn/10 text-btn";
-const chipInactiveCls =
-	"border-lines/15 text-lines/40 hover:border-lines/30 hover:text-fontz/60";
-
-function Field({ label, children }) {
-	return (
-		<div className='flex flex-col w-full'>
-			<label className={labelCls}>{label}</label>
-			{children}
-		</div>
-	);
-}
-
-function SectionHeader({ title }) {
-	return <h2 className='text-xl font-bold text-fontz mb-1'>{title}</h2>;
-}
-
-function IconBtn({ onClick, title, children, danger }) {
-	return (
-		<button
-			type='button'
-			onClick={onClick}
-			title={title}
-			className={cls(
-				"text-xs font-medium px-2.5 py-1 rounded-lg border transition-colors",
-				danger ?
-					"border-red-900/50 text-red-400 hover:bg-red-900/20"
-				:	"border-lines text-fontz/70 hover:bg-highlight hover:text-white",
-			)}>
-			{children}
-		</button>
-	);
-}
-
-// ── Weapon slot picker ────────────────────────────────────────────────────
-function WeaponSlotPicker({ slotKey, value, onChange }) {
-	const isSidearm = slotKey === "sidearm";
-	const compat =
-		value.weaponId ? (WEAPON_COMPATIBILITY[value.weaponId] ?? {}) : {};
-	const compatSlots = Object.entries(compat).filter(
-		([, opts]) => opts.length > 0,
-	);
-
-	function changeWeapon(weaponId) {
-		onChange({ weaponId, attachments: {} });
-	}
-	function changeAttachment(slotName, val) {
-		onChange({
-			...value,
-			attachments: { ...value.attachments, [slotName]: val },
-		});
-	}
-
-	return (
-		<div className='flex flex-col gap-2'>
-			<Field label={slotKey}>
-				<select
-					className='form'
-					value={value.weaponId}
-					onChange={(e) => changeWeapon(e.target.value)}>
-					<option value=''>— No Weapon —</option>
-					{isSidearm ?
-						WEAPONS_BY_TYPE.HDG.map((w) => (
-							<option
-								key={w}
-								value={w}>
-								{w}
-							</option>
-						))
-					:	Object.entries(WEAPONS_BY_TYPE)
-							.filter(([t]) => t !== "HDG")
-							.map(([type, weapons]) => (
-								<optgroup
-									key={type}
-									label={WEAPON_TYPES[type]?.name || type}>
-									{weapons.map((w) => (
-										<option
-											key={w}
-											value={w}>
-											{w}
-										</option>
-									))}
-								</optgroup>
-							))
-					}
-				</select>
-			</Field>
-
-			{compatSlots.length > 0 && (
-				<div className='pl-4 border-l-2 border-lines/20 flex flex-col gap-2'>
-					{compatSlots.map(([slotName, opts]) => (
-						<Field
-							key={slotName}
-							label={slotName}>
-							<select
-								className='form'
-								value={value.attachments?.[slotName] ?? ""}
-								onChange={(e) => changeAttachment(slotName, e.target.value)}>
-								<option value=''>— None —</option>
-								{opts.map((o) => (
-									<option
-										key={o}
-										value={o}>
-										{o}
-									</option>
-								))}
-							</select>
-						</Field>
-					))}
-				</div>
-			)}
-		</div>
-	);
 }
 
 // ── Objective row ─────────────────────────────────────────────────────────
@@ -773,27 +649,6 @@ function LegBlock({ leg, index, onChange, onRemove, canRemove }) {
 					onChange={(val) => set("exfil", val)}
 				/>
 			)}
-		</div>
-	);
-}
-
-// ── Checkbox grid ─────────────────────────────────────────────────────────
-function CheckGrid({ items, selected, onToggle }) {
-	const set = new Set(selected);
-	return (
-		<div className='grid grid-cols-3 gap-1.5 sm:grid-cols-4'>
-			{items.map((item) => {
-				const active = set.has(item);
-				return (
-					<button
-						key={item}
-						type='button'
-						onClick={() => onToggle(item)}
-						className={cls(chipCls, active ? chipActiveCls : chipInactiveCls)}>
-						{item}
-					</button>
-				);
-			})}
 		</div>
 	);
 }

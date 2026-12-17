@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1.0" />
+		<title>Auroa / Golem — Tiled Map Viewer</title>
+		<link
+			rel="stylesheet"
+			href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+		<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+		<style>
+			:root {
+				--bg: #0a0f0d;
+				--panel: #111815;
+				--line: #1f2b24;
+				--text: #d6ded8;
+				--muted: #78867e;
+				--amber: #e0a341;
+				--violet: #9a86c4;
+				--mono:
+					ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			html,
+			body {
+				margin: 0;
+				height: 100%;
+				background: var(--bg);
+				color: var(--text);
+				font-family: var(--mono);
+				font-size: 13px;
+			}
+			body {
+				display: flex;
+				flex-direction: column;
+				overflow: hidden;
+			}
+			header {
+				display: flex;
+				align-items: center;
+				gap: 12px;
+				padding: 9px 16px;
+				border-bottom: 1px solid var(--line);
+				background: #0d1310;
+				flex-shrink: 0;
+			}
+			.brand {
+				letter-spacing: 0.24em;
+				font-weight: 700;
+				font-size: 12px;
+				color: var(--amber);
+				text-transform: uppercase;
+			}
+			.tabs {
+				display: flex;
+				border: 1px solid var(--line);
+				border-radius: 2px;
+				overflow: hidden;
+			}
+			.tabs button {
+				background: #0d1310;
+				border: 0;
+				border-right: 1px solid var(--line);
+				color: var(--muted);
+				padding: 5px 14px;
+				font-family: var(--mono);
+				font-size: 11px;
+				letter-spacing: 0.1em;
+				cursor: pointer;
+				text-transform: uppercase;
+			}
+			.tabs button:last-child {
+				border-right: 0;
+			}
+			.tabs button.on {
+				background: var(--amber);
+				color: #1a1205;
+				font-weight: 700;
+			}
+			.load {
+				display: flex;
+				gap: 8px;
+				margin-left: auto;
+				align-items: center;
+			}
+			.btn {
+				border: 1px solid var(--line);
+				background: #0d1310;
+				color: var(--text);
+				font-family: var(--mono);
+				font-size: 11px;
+				padding: 6px 10px;
+				border-radius: 2px;
+				cursor: pointer;
+			}
+			.btn:hover {
+				border-color: var(--amber);
+				color: var(--amber);
+			}
+			.count {
+				color: var(--muted);
+				font-size: 11px;
+			}
+			#map {
+				flex: 1;
+				min-height: 0;
+				background: #070b09;
+			}
+			.leaflet-container {
+				background: #070b09;
+				font-family: var(--mono);
+			}
+			.leaflet-popup-content-wrapper {
+				background: var(--panel);
+				color: var(--text);
+				border: 1px solid var(--line);
+				border-radius: 3px;
+			}
+			.leaflet-popup-tip {
+				background: var(--panel);
+				border: 1px solid var(--line);
+			}
+			.leaflet-popup-content b {
+				color: var(--amber);
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<span class="brand">Map Viewer</span>
+			<div
+				class="tabs"
+				id="tabs">
+				<button
+					data-m="auroa"
+					class="on">
+					Auroa</button
+				><button data-m="golem">Golem</button>
+			</div>
+			<div class="load">
+				<button
+					class="btn"
+					id="btn-prov">
+					Load PROVINCES
+				</button>
+				<button
+					class="btn"
+					id="btn-reg">
+					Load REGIONS
+				</button>
+				<input
+					type="file"
+					id="f-prov"
+					class="hidden"
+					accept=".js,.jsx,.mjs,.cjs,.ts,.tsx,.txt,.json"
+					style="display: none" />
+				<input
+					type="file"
+					id="f-reg"
+					class="hidden"
+					accept=".js,.jsx,.mjs,.cjs,.ts,.tsx,.txt,.json"
+					style="display: none" />
+				<span
+					class="count"
+					id="count"></span>
+			</div>
+		</header>
+		<div id="map"></div>
+
+		<script>
+			/* ============================================================================
+   TILED MAP VIEWER — Auroa + Golem (Leaflet, CRS.Simple)
+
+   1. Set tileUrl per island:
+      - Local test:  serve the folder ( python3 -m http.server ) and use a
+        relative path like "auroa_tiles/{z}/{x}/{y}.webp"
+      - Production:  your R2 public URL, e.g.
+        "https://tiles.ghostopsai.com/auroa_tiles/{z}/{x}/{y}.webp"
+
+   2. `native` = the highest {z} folder number vips produced. For an 8000px
+      image that's 5. Count the numbered folders inside *_tiles/ to confirm.
+
+   3. Coordinate conversion: your config stores [y, x] pixel coords (lat from
+      bottom, lng from left — the imageOverlay convention). On a TILED map you
+      must convert them with map.unproject(...). px2ll() does this. Wherever you
+      used L.marker([y, x]) with imageOverlay, use L.marker(px2ll(y, x, cfg)).
+   ========================================================================== */
+
+			const MAPS = {
+				// IMPORTANT: path is {z}/{y}/{x} — `vips --layout google` stores tiles that way,
+				// NOT the {z}/{x}/{y} Leaflet defaults to. Using {z}/{x}/{y} transposes the whole map.
+				// W/H = size of the TILED image.  srcW/srcH = size of the image you CALIBRATED ON
+				// in the editor (bigger here, because you tiled a downscaled/"optimized" copy).
+				// If you ever tile the exact image you calibrated on, set srcW=W and srcH=H.
+				auroa: {
+					label: "Auroa",
+					W: 6355,
+					H: 8000,
+					srcW: 12710,
+					srcH: 16000,
+					native: 5,
+					tileUrl:
+						"https://pub-da60a9c3f71a4edfa849f57e9c4cf186.r2.dev/auroa_tiles/{z}/{y}/{x}.webp",
+				},
+				golem: {
+					label: "Golem",
+					W: 10967,
+					H: 9932,
+					srcW: 10967,
+					srcH: 9932,
+					native: 6,
+					tileUrl: "golem_tiles/{z}/{y}/{x}.webp",
+				},
+			};
+
+			let active = "auroa",
+				map = null,
+				provinces = null,
+				regions = null;
+
+			/* pixel [y,x] (lat-from-bottom, lng-from-left)  ->  Leaflet LatLng on the tiles */
+			function px2ll(y, x, cfg) {
+				const sx = cfg.W / cfg.srcW,
+					sy = cfg.H / cfg.srcH; // scale calibrated coords -> tiled image
+				return map.unproject([x * sx, cfg.H - y * sy], cfg.native);
+			}
+			/* If markers are vertically flipped, change `cfg.H - y*sy` to `y*sy`.
+   If they're the right shape but wrong size/offset, srcW/srcH is wrong for that island. */
+
+			function build() {
+				const cfg = MAPS[active];
+				if (map) {
+					map.remove();
+				}
+				map = L.map("map", {
+					crs: L.CRS.Simple,
+					minZoom: 0,
+					maxZoom: cfg.native + 2,
+					attributionControl: false,
+				});
+
+				// image-pixel corners -> LatLng bounds (computed at native zoom)
+				const sw = map.unproject([0, cfg.H], cfg.native);
+				const ne = map.unproject([cfg.W, 0], cfg.native);
+				const bounds = L.latLngBounds(sw, ne);
+
+				L.tileLayer(cfg.tileUrl, {
+					tileSize: 256,
+					minZoom: 0,
+					maxZoom: cfg.native + 2, // allow smooth over-zoom past native
+					minNativeZoom: 0,
+					maxNativeZoom: cfg.native, // don't request tiles that don't exist
+					noWrap: true,
+					bounds,
+					errorTileUrl: cfg.tileUrl.replace("{z}/{y}/{x}.webp", "blank.png"), // vips writes blank.png for empty ocean tiles
+				}).addTo(map);
+
+				map.setMaxBounds(bounds.pad(0.25));
+				map.fitBounds(bounds);
+
+				drawMarkers(cfg);
+				drawRegions(cfg);
+				updateCount();
+			}
+
+			function drawMarkers(cfg) {
+				if (!provinces) return;
+				Object.entries(provinces).forEach(([key, prov]) => {
+					const island =
+						prov.map || (/golem/i.test(prov.imgURL || key) ? "golem" : "auroa");
+					if (island !== active) return;
+					(prov.locations || []).forEach((loc) => {
+						const c = loc.mapCoordinates || loc.coordinates; // prefer full-map coords
+						if (!c || c.length < 2) return;
+						const m = L.marker(px2ll(c[0], c[1], cfg)).addTo(map);
+						const meta = [loc.type, loc.region || key]
+							.filter(Boolean)
+							.join(" · ");
+						m.bindPopup(
+							`<b>${esc(loc.name || "")}</b>${meta ? `<br><span style="color:#78867e">${esc(meta)}</span>` : ""}${loc.description ? `<br>${esc(loc.description)}` : ""}`,
+						);
+						m.bindTooltip(loc.name || "", {
+							direction: "top",
+							offset: [0, -8],
+							opacity: 0.9,
+						});
+					});
+				});
+			}
+
+			function drawRegions(cfg) {
+				if (!regions) return;
+				Object.entries(regions).forEach(([key, r]) => {
+					const island = r.map || "auroa"; // tag a region with map:"golem" to show it on Golem
+					if (island !== active) return;
+					if (!r.polygon || r.polygon.length < 3) return;
+					const latlngs = r.polygon.map(([y, x]) => px2ll(y, x, cfg));
+					const poly = L.polygon(latlngs, {
+						color: "#9a86c4",
+						weight: 2,
+						fillColor: "#9a86c4",
+						fillOpacity: 0.12,
+					}).addTo(map);
+					poly.bindPopup(
+						`<b>${esc(key)}</b><br>Biome: ${esc(r.biome || "—")}${r.weatherProfile ? `<br>Weather: ${esc(r.weatherProfile)}` : ""}${r.description ? `<br>${esc(r.description)}` : ""}`,
+					);
+				});
+			}
+
+			function updateCount() {
+				let m = 0;
+				if (provinces) {
+					Object.values(provinces).forEach((p) => {
+						const isl = p.map || (/golem/i.test(p.imgURL) ? "golem" : "auroa");
+						if (isl === active)
+							(p.locations || []).forEach((l) => {
+								if (l.mapCoordinates || l.coordinates) m++;
+							});
+					});
+				}
+				const r =
+					regions ?
+						Object.values(regions).filter((x) => (x.map || "auroa") === active)
+							.length
+					:	0;
+				document.getElementById("count").textContent =
+					`${m} markers${r ? ` · ${r} regions` : ""}`;
+			}
+
+			/* ---- config parsing: tolerant of .jsx/.js modules with imports around the object ---- */
+			function extractObjectLiteral(text) {
+				let anchor = -1;
+				[
+					"PROVINCES",
+					"REGIONS",
+					"CUSTOM",
+					"LOCATIONS",
+					"GOLEM",
+					"module.exports",
+					"export default",
+					"export",
+					"const",
+				].some((k) => {
+					const i = text.indexOf(k);
+					if (i >= 0) {
+						anchor = i;
+						return true;
+					}
+					return false;
+				});
+				const from = anchor >= 0 ? anchor : 0;
+				const oi = text.indexOf("{", from),
+					ai = text.indexOf("[", from);
+				let s, open, close;
+				if (ai >= 0 && (oi < 0 || ai < oi)) {
+					s = ai;
+					open = "[";
+					close = "]";
+				} else if (oi >= 0) {
+					s = oi;
+					open = "{";
+					close = "}";
+				} else return null;
+				let depth = 0,
+					inStr = false,
+					q = "",
+					esc = false;
+				for (let i = s; i < text.length; i++) {
+					const c = text[i];
+					if (esc) {
+						esc = false;
+						continue;
+					}
+					if (inStr) {
+						if (c === "\\") esc = true;
+						else if (c === q) inStr = false;
+						continue;
+					}
+					if (c === '"' || c === "'" || c === "`") {
+						inStr = true;
+						q = c;
+						continue;
+					}
+					if (c === open) depth++;
+					else if (c === close) {
+						depth--;
+						if (depth === 0) return text.slice(s, i + 1);
+					}
+				}
+				return null;
+			}
+			function parseConfig(text) {
+				text = text.replace(/^\uFEFF/, "");
+				const obj = extractObjectLiteral(text);
+				if (obj) {
+					try {
+						return new Function("return (" + obj + ")")();
+					} catch (_) {}
+				}
+				let b = text
+					.trim()
+					.replace(/^\s*export\s+default\s+/, "")
+					.replace(/^\s*export\s+const\s+\w+\s*=\s*/, "")
+					.replace(/^\s*const\s+\w+\s*=\s*/, "")
+					.replace(/;\s*$/, "");
+				try {
+					return JSON.parse(b);
+				} catch (_) {
+					return new Function("return (" + b + ")")();
+				}
+			}
+
+			function esc(s) {
+				return String(s).replace(
+					/[&<>"]/g,
+					(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+				);
+			}
+			function readFile(input, cb) {
+				const f = input.files[0];
+				if (!f) return;
+				const r = new FileReader();
+				r.onload = () => {
+					try {
+						cb(parseConfig(r.result));
+					} catch (e) {
+						alert("Parse error: " + e.message);
+					}
+				};
+				r.readAsText(f);
+			}
+
+			/* ---- wiring ---- */
+			document.querySelectorAll("#tabs button").forEach(
+				(b) =>
+					(b.onclick = () => {
+						active = b.dataset.m;
+						document
+							.querySelectorAll("#tabs button")
+							.forEach((x) => x.classList.toggle("on", x === b));
+						build();
+					}),
+			);
+			document.getElementById("btn-prov").onclick = () =>
+				document.getElementById("f-prov").click();
+			document.getElementById("btn-reg").onclick = () =>
+				document.getElementById("f-reg").click();
+			function ingestProvinces(d) {
+				provinces = provinces || {};
+				if (Array.isArray(d)) {
+					// a bare list of locations (e.g. a custom-locations file)
+					provinces["Loaded" + (Object.keys(provinces).length + 1)] = {
+						map: "auroa",
+						locations: d,
+					};
+				} else {
+					Object.assign(provinces, d); // merge province objects (main + golem + custom files stack)
+				}
+			}
+			document.getElementById("f-prov").onchange = (e) =>
+				readFile(e.target, (d) => {
+					ingestProvinces(d);
+					build();
+				});
+			document.getElementById("f-reg").onchange = (e) =>
+				readFile(e.target, (d) => {
+					regions = Object.assign(regions || {}, d);
+					build();
+				});
+
+			build();
+		</script>
+
+		<!-- ===========================================================================
+  REACT (your MERN app): the same logic in a component. react-leaflet not needed.
+
+  import { useEffect, useRef } from "react";
+  import L from "leaflet";
+  import "leaflet/dist/leaflet.css";
+  import { PROVINCES } from "../config/PROVINCES.mapped";   // your exported config
+
+  const MAPS = {
+    auroa: { W:6355, H:8000, srcW:12710, srcH:16000, native:5, tileUrl:"https://<r2-url>/auroa_tiles/{z}/{y}/{x}.webp" },
+    golem: { W:10967, H:9932, srcW:10967, srcH:9932, native:6, tileUrl:"https://<r2-url>/golem_tiles/{z}/{y}/{x}.webp" },
+  };
+
+  export default function IslandMap({ island = "auroa" }) {
+    const ref = useRef(null);
+    useEffect(() => {
+      const cfg = MAPS[island];
+      const map = L.map(ref.current, { crs: L.CRS.Simple, minZoom: 0, maxZoom: cfg.native + 2 });
+      const px2ll = (y, x) => map.unproject(
+        [x * (cfg.W/cfg.srcW), cfg.H - y * (cfg.H/cfg.srcH)], cfg.native);
+      const sw = map.unproject([0, cfg.H], cfg.native);
+      const ne = map.unproject([cfg.W, 0], cfg.native);
+      const bounds = L.latLngBounds(sw, ne);
+      L.tileLayer(cfg.tileUrl, { tileSize:256, minZoom:0, maxZoom:cfg.native+2,
+        minNativeZoom:0, maxNativeZoom:cfg.native, noWrap:true, bounds,
+        errorTileUrl: cfg.tileUrl.replace("{z}/{y}/{x}.webp","blank.png") }).addTo(map);
+      map.setMaxBounds(bounds.pad(0.25));
+      map.fitBounds(bounds);
+
+      Object.entries(PROVINCES).forEach(([key, prov]) => {
+        const isl = prov.map || (/golem/i.test(prov.imgURL||key) ? "golem" : "auroa");
+        if (isl !== island) return;
+        (prov.locations||[]).forEach(loc => {
+          const c = loc.mapCoordinates || loc.coordinates;
+          if (!c) return;
+          L.marker(px2ll(c[0], c[1])).addTo(map).bindPopup(`<b>${loc.name}</b><br>${loc.description||""}`);
+        });
+      });
+
+      return () => map.remove();   // cleanup on unmount / island change
+    }, [island]);
+    return <div ref={ref} style={{ width:"100%", height:"100%" }} />;
+  }
+=========================================================================== -->
+	</body>
+</html>

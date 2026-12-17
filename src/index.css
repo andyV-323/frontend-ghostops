@@ -276,6 +276,33 @@
 	@apply bg-blk/50 border border-lines rounded-lg outline-lines block w-full p-2.5 text-fontz;
 }
 
+/* OpsCreator's map-click popup (.ops-popup passed to L.popup()) — Leaflet's
+   default popup chrome is plain white and doesn't exist anywhere else
+   themed in this app, so it's skinned here to match the rest of the UI
+   (bg-blk / border-lines / text-fontz) rather than left as the Leaflet
+   default. The button/text content inside is still built as plain HTML by
+   MapWorkspace.jsx (a vanilla Leaflet popup, not a React tree), so its
+   classes are plain Tailwind utility classes rather than the `cls()` helper. */
+.ops-popup .leaflet-popup-content-wrapper {
+	background: #000000;
+	border: 1px solid rgba(140, 168, 158, 0.3);
+	border-radius: 0.5rem;
+	box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6);
+}
+.ops-popup .leaflet-popup-content {
+	margin: 10px 14px;
+}
+.ops-popup .leaflet-popup-tip-container .leaflet-popup-tip {
+	background: #000000;
+	box-shadow: none;
+}
+.ops-popup .leaflet-popup-close-button {
+	color: #8ca89e !important;
+}
+.ops-popup .leaflet-popup-close-button:hover {
+	color: #c4d4c8 !important;
+}
+
 /* Drag cursor styles */
 .cursor-grab {
 	cursor: grab;

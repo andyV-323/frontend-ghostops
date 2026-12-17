@@ -112,7 +112,20 @@ export const WORLDS = [
 	"Motherland",
 ];
 export const DIFFICULTIES = ["Arcade", "Regular", "Advanced", "Extreme"];
-export const TIMES_OF_DAY = ["Dawn", "Day", "Dusk", "Night", "Any"];
+// Military (24-hour) time slots, on the hour, plus "Any" as the no-preference default.
+export const TIMES_OF_DAY = [
+	"Any",
+	...Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}00`),
+];
+// Old named periods (pre-24-hour-time) mapped to a representative hour, so
+// existing drafts/links still show a valid selection instead of a blank one.
+const LEGACY_TIME_OF_DAY = {
+	Discretion: "Any",
+	Dawn: "0600",
+	Day: "1200",
+	Dusk: "1800",
+	Night: "0000",
+};
 export const LOADOUT_MODES = ["Locked", "Recommended"];
 export const LIST_MODES = ["None", "All", "List"];
 export const MODS = ["Spartan Mod", "Fear the Radio"];
@@ -128,7 +141,7 @@ export const defaultObjective = () => ({
 export const defaultBase = () => ({
 	locationId: null,
 	note: "",
-	objectives: [defaultObjective()],
+	objectives: [],
 });
 
 export const defaultExfil = () => ({
@@ -137,11 +150,21 @@ export const defaultExfil = () => ({
 	note: "",
 });
 
+// A rally point is an untyped fallback meeting spot — just a place + note,
+// no objectives nested under it like a Base.
+export const defaultRally = () => ({
+	locationId: null,
+	note: "",
+});
+
 export const defaultWeaponSlot = () => ({ weaponId: "", attachments: {} });
 
 // An additional province visited within the same phase, after the phase's
 // primary province. approachFrom records the compass direction it's
-// entered from so a map can later draw a base-to-base travel line.
+// entered from so a map can later draw a base-to-base travel line. Not
+// used by OpsCreator's own UI, but OpsBuilder's "Additional Provinces"
+// section actively reads/writes this — do not remove while OpsBuilder
+// still exists.
 export const defaultExtraProvince = () => ({
 	provinceId: "",
 	approachFrom: "North",
@@ -150,8 +173,14 @@ export const defaultExtraProvince = () => ({
 
 export const defaultLeg = () => ({
 	provinceId: "",
+	// infil stays a non-null object (OpsBuilder's LegBlock reads leg.infil.type
+	// etc. unconditionally, no null-guard) — OpsCreator instead hides it from
+	// the phase list until it's actually been placed (see flattenSteps).
 	infil: { type: "Terrain Location", locationId: null, note: "" },
-	bases: [defaultBase()],
+	// Starts empty — a fresh phase should have nothing pre-built; the user
+	// adds a Base via "+ Base" or by clicking the map and picking "Mission".
+	bases: [],
+	rallyPoints: [],
 	extraProvinces: [],
 	exfil: null,
 });
@@ -159,11 +188,12 @@ export const defaultLeg = () => ({
 export const defaultMission = () => ({
 	schemaVersion: SCHEMA_VERSION,
 	meta: {
+		kind: "mission", // "mission" | "challenge"
 		name: "",
 		author: "",
 		platform: "Any",
 		world: "Any",
-		difficulty: "Standard",
+		difficulty: "Regular",
 		timeOfDay: "Any",
 		sitrep: "",
 	},
@@ -186,18 +216,23 @@ export const defaultMission = () => ({
 // Objectives used to live in a flat list alongside bases; they now nest under
 // the base they're staged from. Fold old drafts/links into the new shape.
 function migrateBaseGroups(rawBases, legacyObjectives) {
-	const bases = Array.isArray(rawBases) ? rawBases : [];
+	// Distinguish "explicitly an empty array" (a fresh, intentionally-blank
+	// phase from defaultLeg()) from "missing/undefined" (pre-bases-feature
+	// data, where a legacy flat `objectives` array might have real content
+	// to recover) — collapsing both to [] here would make every reload of a
+	// blank phase through migrate() grow a synthetic placeholder base.
+	const bases = Array.isArray(rawBases) ? rawBases : null;
 	const alreadyNested =
-		bases.length > 0 && bases.every((b) => Array.isArray(b?.objectives));
+		bases && bases.length > 0 && bases.every((b) => Array.isArray(b?.objectives));
 
 	if (alreadyNested) {
+		// b.objectives is guaranteed an array here (checked above), so an
+		// empty one is a deliberate "nothing chosen yet" state, not legacy
+		// data to recover — map it straight through, no placeholder.
 		return bases.map((b) => ({
 			...defaultBase(),
 			...b,
-			objectives:
-				b.objectives.length > 0 ?
-					b.objectives.map((o) => ({ ...defaultObjective(), ...o }))
-				:	[defaultObjective()],
+			objectives: b.objectives.map((o) => ({ ...defaultObjective(), ...o })),
 		}));
 	}
 
@@ -206,21 +241,27 @@ function migrateBaseGroups(rawBases, legacyObjectives) {
 			legacyObjectives.map((o) => ({ ...defaultObjective(), ...o }))
 		:	[];
 
-	if (bases.length > 0) {
+	if (bases && bases.length > 0) {
+		// Bases exist but aren't nested yet (very old shape) — fold legacy
+		// objectives into the first one; the rest stay empty rather than
+		// synthesizing placeholder content nobody chose.
 		return bases.map((b, i) => ({
 			...defaultBase(),
 			...b,
-			objectives:
-				i === 0 && objectives.length > 0 ? objectives : [defaultObjective()],
+			objectives: i === 0 ? objectives : [],
 		}));
 	}
 
-	return [
-		{
-			...defaultBase(),
-			objectives: objectives.length > 0 ? objectives : [defaultObjective()],
-		},
-	];
+	if (objectives.length > 0) {
+		// Legacy flat objectives with no bases shape at all — recover them
+		// into one synthesized base.
+		return [{ ...defaultBase(), objectives }];
+	}
+
+	// Nothing to recover — stay blank (an explicit [] and a genuinely
+	// missing field are treated the same: an unbuilt phase, not a signal
+	// to fabricate content).
+	return bases ?? [];
 }
 
 // Tolerant migration — merges stored data onto defaults so new fields appear safely
@@ -234,11 +275,17 @@ export function migrate(raw) {
 		meta: {
 			...base.meta,
 			...(raw.meta || {}),
-			// "Discretion" was renamed to "Any" — keep old drafts/links valid.
+			// Named periods (Dawn/Day/Dusk/Night/Discretion) predate 24-hour
+			// time — map old drafts/links onto a representative hour.
 			timeOfDay:
-				(raw.meta || {}).timeOfDay === "Discretion" ?
-					"Any"
-				:	((raw.meta || {}).timeOfDay ?? base.meta.timeOfDay),
+				LEGACY_TIME_OF_DAY[(raw.meta || {}).timeOfDay] ??
+				((raw.meta || {}).timeOfDay ?? base.meta.timeOfDay),
+			// "Standard" was never a real DIFFICULTIES value (old default bug) —
+			// normalize any mission still carrying it.
+			difficulty:
+				DIFFICULTIES.includes((raw.meta || {}).difficulty) ?
+					raw.meta.difficulty
+				:	base.meta.difficulty,
 		},
 		legs:
 			Array.isArray(raw.legs) && raw.legs.length > 0 ?
@@ -246,6 +293,10 @@ export function migrate(raw) {
 					...defaultLeg(),
 					...leg,
 					bases: migrateBaseGroups(leg.bases, leg.objectives),
+					rallyPoints:
+						Array.isArray(leg.rallyPoints) ?
+							leg.rallyPoints.map((r) => ({ ...defaultRally(), ...r }))
+						:	[],
 					extraProvinces:
 						Array.isArray(leg.extraProvinces) ?
 							leg.extraProvinces.map((p) => ({

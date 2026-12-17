@@ -8,8 +8,9 @@ import Home  from "@/pages/Home";
 import Login from "@/pages/Login";
 
 // Lazy-load public ops pages — no auth required, split into separate chunks
-const OpsBuilderPage = lazy(() => import("@/pages/OpsBuilderPage"));
-const OpsReaderPage  = lazy(() => import("@/pages/OpsReaderPage"));
+const OpsBuilderPage  = lazy(() => import("@/pages/OpsBuilderPage"));
+const OpsCreatorPage  = lazy(() => import("@/pages/OpsCreatorPage"));
+const OpsReaderPage   = lazy(() => import("@/pages/OpsReaderPage"));
 
 // Lazy-load everything behind auth — split into separate chunks at build time
 const UnifiedDashboard = lazy(() => import("@/pages/UnifiedDashboard"));
@@ -37,6 +38,7 @@ const AppRoutes = () => {
 
 				{/* Public — standalone, no header/footer */}
 				<Route path='ops/builder' element={<Suspense fallback={null}><OpsBuilderPage /></Suspense>} />
+				<Route path='ops/creator' element={<Suspense fallback={null}><OpsCreatorPage /></Suspense>} />
 				<Route path='ops/reader'  element={<Suspense fallback={null}><OpsReaderPage /></Suspense>} />
 				<Route path='ops/reader/:slug' element={<Suspense fallback={null}><OpsReaderPage /></Suspense>} />
 				<Route path='login' element={<Login />} />

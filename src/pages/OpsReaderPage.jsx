@@ -1,16 +1,12 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { decodeMission } from "@/utils/missionCodec";
-import {
-	PROVINCE_DISPLAY_NAMES,
-	ROE_RULE_MAP,
-	PERSON_TARGET_TYPES,
-	VEHICLE_TARGET_TYPES,
-} from "@/utils/missionSchema";
-import { PROVINCES } from "@/config/provinces";
+import { ROE_RULE_MAP, VEHICLE_TARGET_TYPES } from "@/utils/missionSchema";
 import { WEAPONS_BY_TYPE, WEAPON_TYPES } from "@/config/weapons";
 import { GARAGE } from "@/config/garage";
-import NoneGeographicalMap from "@/components/NoneGeographicalMap";
+import IslandMap from "@/myMap/IslandMap";
+import useMissionMarkers, { flattenSteps } from "@/myMap/useMissionMarkers";
+import { getProvinceDisplayName, getBiome } from "@/myMap/regionLink";
 
 // ── Weapon type reverse lookup ────────────────────────────────────────────
 const WEAPON_TYPE_MAP = {};
@@ -70,104 +66,64 @@ function Row({ label, value }) {
 	);
 }
 
+// ── Location detail — mirrors StepEditor.jsx's LocationSummary so a shared
+// link reads the same way the builder does: name (or "none"), province +
+// biome when known, and a flag when there's a name but no map coordinates
+// (an unplaced Base, or an old OpsBuilder-authored item). ──────────────────
+function LocationDetail({ locationId, loc }) {
+	return (
+		<div className='flex flex-col gap-0.5'>
+			<span className='text-base text-fontz'>
+				{locationId || <span className='italic text-gray-500'>none</span>}
+			</span>
+			{loc?.group && (
+				<span className='text-sm text-gray-500'>
+					{getProvinceDisplayName(loc.group)} · {getBiome(loc.group)}
+				</span>
+			)}
+			{locationId && !loc?.coords && (
+				<span className='text-sm text-amber-500/70'>Not placed on map</span>
+			)}
+		</div>
+	);
+}
+
 // ── Per-province map + detail (a leg may span several) ────────────────────
 function ProvinceSegmentView({
-	label,
 	approachFrom,
 	provinceId,
 	bases,
 	infil,
+	rallyPoints,
 	exfil,
+	dominantIsland,
+	legMarkers,
 }) {
-	const province = PROVINCES[provinceId];
-	const provinceName =
-		PROVINCE_DISPLAY_NAMES[provinceId] || provinceId || "Unknown Province";
-	const locByName = useMemo(
-		() =>
-			Object.fromEntries((province?.locations ?? []).map((l) => [l.name, l])),
-		[province],
-	);
-
-	// Collect objective + base markers for the map (locations with coordinates)
-	const mapLocations = useMemo(() => {
-		if (!province) return [];
-		const seen = new Set();
-		const out = [];
-		(bases ?? []).forEach((base) => {
-			(base.objectives ?? []).forEach((obj) => {
-				const isLocType =
-					!PERSON_TARGET_TYPES.has(obj.type) &&
-					!VEHICLE_TARGET_TYPES.has(obj.type);
-				const name = isLocType ? obj.targetId || obj.locationId : null;
-				if (name && locByName[name] && !seen.has(name)) {
-					seen.add(name);
-					out.push({
-						...locByName[name],
-						name: `${obj.type}: ${name}`,
-					});
-				}
-			});
-			if (
-				base.locationId &&
-				locByName[base.locationId] &&
-				!seen.has(base.locationId)
-			) {
-				seen.add(base.locationId);
-				out.push({ ...locByName[base.locationId] });
-			}
-		});
-		return out;
-	}, [bases, locByName, province]);
-
-	const infilPoint =
-		infil?.locationId ?
-			(locByName[infil.locationId]?.coordinates ?? null)
-		:	null;
-	const exfilPoint =
-		exfil?.locationId ?
-			(locByName[exfil.locationId]?.coordinates ?? null)
-		:	null;
-	const infilMethod = infil?.type ?? null;
-
-	const hasMap = province && province.imgURL && province.coordinates?.bounds;
-	// Size the mobile map panel to the province image's own aspect ratio so it
-	// shows the whole map with no cropping and no dead space — rather than a
-	// fixed height that's either too tall (empty margins) or forces a crop.
-	const mapAspectRatio = hasMap ?
-		(province.coordinates.bounds[1][1] - province.coordinates.bounds[0][1]) /
-		(province.coordinates.bounds[1][0] - province.coordinates.bounds[0][0])
-	:	null;
+	const provinceName = provinceId ? getProvinceDisplayName(provinceId) : "Unknown Province";
+	const biome = provinceId ? getBiome(provinceId) : null;
 
 	return (
 		<div className='flex flex-col'>
 			{/* Segment header */}
 			<div className='flex items-center gap-3 px-4 py-3 border-b border-lines bg-blk/50'>
 				<span className='text-lg font-semibold text-fontz'>{provinceName}</span>
-				<span className='text-base text-gray-400'>{province?.biome}</span>
+				{biome && <span className='text-base text-gray-400'>{biome}</span>}
 				{approachFrom && (
 					<Badge color='amber'>Approaching from {approachFrom}</Badge>
 				)}
 			</div>
 
 			{/* Map */}
-			{hasMap ?
-				<div
-					className='w-full max-h-[70vh] sm:h-[420px] sm:max-h-none isolate'
-					style={{ aspectRatio: mapAspectRatio }}>
-					<NoneGeographicalMap
-						bounds={province.coordinates.bounds}
-						imgURL={province.imgURL}
-						locationsInProvince={mapLocations}
-						infilPoint={infilPoint}
-						exfilPoint={exfilPoint}
-						infilMethod={infilMethod}
-						province={provinceId}
+			{dominantIsland ?
+				<div className='w-full h-[420px] isolate'>
+					<IslandMap
+						island={dominantIsland}
+						missionMarkers={legMarkers}
+						baseLayerVisible={false}
 					/>
 				</div>
 			:	<div className='flex items-center justify-center h-24 bg-blk/50'>
-					<span className='text-base text-gray-500'>
-						No Map — Select a Province
-					</span>
+					<span className='text-base text-gray-500'>No Map Data</span>
 				</div>
 			}
 
@@ -180,15 +136,34 @@ function ProvinceSegmentView({
 							Infil
 						</span>
 						<div className='flex flex-col gap-1'>
-							<span className='text-base text-fontz'>
-								{infil.type}
-								{infil.locationId ? ` — ${infil.locationId}` : ""}
-							</span>
+							<span className='text-sm text-gray-500'>{infil.type}</span>
+							<LocationDetail locationId={infil.locationId} loc={infil.loc} />
 							{infil.note && (
 								<span className='text-sm text-gray-500 italic'>
 									{infil.note}
 								</span>
 							)}
+						</div>
+					</div>
+				)}
+
+				{/* Rally Points */}
+				{rallyPoints?.length > 0 && (
+					<div>
+						<span className='text-base font-medium text-gray-400 block mb-1'>
+							Rally Points
+						</span>
+						<div className='flex flex-col gap-3'>
+							{rallyPoints.map((r, ri) => (
+								<div key={ri} className='flex flex-col gap-1'>
+									<LocationDetail locationId={r.locationId} loc={r.loc} />
+									{r.note && (
+										<span className='text-sm text-gray-500 italic'>
+											{r.note}
+										</span>
+									)}
+								</div>
+							))}
 						</div>
 					</div>
 				)}
@@ -207,8 +182,8 @@ function ProvinceSegmentView({
 									<div className='flex flex-col gap-0.5'>
 										<span className='text-base text-fontz font-medium'>
 											Base {bi + 1}
-											{b.locationId ? ` — ${b.locationId}` : ""}
 										</span>
+										<LocationDetail locationId={b.locationId} loc={b.loc} />
 										{b.note && (
 											<span className='text-sm text-gray-500 italic'>
 												{b.note}
@@ -264,10 +239,8 @@ function ProvinceSegmentView({
 						Exfil
 					</span>
 					<div className='flex flex-col gap-1'>
-						<span className='text-base text-fontz'>
-							{exfil.type}
-							{exfil.locationId ? ` — ${exfil.locationId}` : ""}
-						</span>
+						<span className='text-sm text-gray-500'>{exfil.type}</span>
+						<LocationDetail locationId={exfil.locationId} loc={exfil.loc} />
 						{exfil.note && (
 							<span className='text-sm text-gray-500 italic'>{exfil.note}</span>
 						)}
@@ -278,8 +251,27 @@ function ProvinceSegmentView({
 	);
 }
 
-function LegSection({ leg, index }) {
+function LegSection({ leg, index, mission }) {
 	const extraProvinces = leg.extraProvinces ?? [];
+	const rallyPoints = leg.rallyPoints ?? [];
+
+	// Only this leg's primary segment ever has placed (coord-bearing) steps —
+	// extraProvince sub-segments are an OpsBuilder-only legacy concept with no
+	// coords system, so they never get a live map (dominantIsland stays
+	// undefined for them, same as a leg with nothing placed yet).
+	const legSteps = useMemo(
+		() => flattenSteps(mission).filter((s) => s.legIndex === index),
+		[mission, index],
+	);
+	const dominantIsland = legSteps.find((s) => s.data?.loc?.coords)?.data.loc.island;
+	const { missionMarkers } = useMissionMarkers(mission, {
+		island: dominantIsland ?? "auroa",
+		selectedStepId: null,
+	});
+	const legMarkers = dominantIsland ?
+		missionMarkers.filter((m) => m.legIndex === index)
+	:	[];
+
 	return (
 		<div className='flex flex-col border border-lines rounded-lg overflow-hidden mb-6 divide-y divide-lines/60'>
 			{/* Leg header */}
@@ -290,17 +282,18 @@ function LegSection({ leg, index }) {
 			</div>
 
 			<ProvinceSegmentView
-				label={leg.provinceId}
 				provinceId={leg.provinceId}
 				bases={leg.bases}
 				infil={leg.infil}
+				rallyPoints={rallyPoints}
 				exfil={extraProvinces.length === 0 ? leg.exfil : null}
+				dominantIsland={dominantIsland}
+				legMarkers={legMarkers}
 			/>
 
 			{extraProvinces.map((segment, i) => (
 				<ProvinceSegmentView
 					key={i}
-					label={`Province ${i + 2}`}
 					approachFrom={segment.approachFrom}
 					provinceId={segment.provinceId}
 					bases={segment.bases}
@@ -368,13 +361,13 @@ export default function OpsReaderPage() {
 					No Mission Data
 				</span>
 				<p className='text-base text-gray-400 text-center max-w-xs'>
-					This link contains no valid mission. Use the Ops Builder to create and
-					share one.
+					This link contains no valid mission. Use the Ops Builder to create
+					and share one.
 				</p>
 				<Link
-					to='/ops/builder'
+					to='/ops/creator'
 					className='btn'>
-					Open Builder
+					Open Ops Builder
 				</Link>
 			</div>
 		);
@@ -402,11 +395,11 @@ export default function OpsReaderPage() {
 					</Link>
 				</div>
 				<Link
-					to='/ops/builder'
+					to='/ops/creator'
 					className='flex items-center gap-2 hover:opacity-80 transition-opacity'>
 					<img
 						src='/icons/OpsBuilder.svg'
-						alt='GhostOpsAI'
+						alt='Ops Builder'
 						className='h-8 w-auto'
 					/>
 				</Link>
@@ -644,6 +637,7 @@ export default function OpsReaderPage() {
 								key={i}
 								leg={leg}
 								index={i}
+								mission={mission}
 							/>
 						))}
 					</div>

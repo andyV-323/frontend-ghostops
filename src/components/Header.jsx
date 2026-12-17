@@ -27,11 +27,11 @@ const Header = () => {
 					{/* Desktop links */}
 					<div className='hidden sm:flex items-center space-x-4'>
 						<Link
-							to='/ops/builder'
+							to='/ops/creator'
 							className='flex items-center gap-2 hover:opacity-80 transition-opacity'>
 							<img
 								src='/icons/OpsBuilder.svg'
-								alt='GhostOpsAI'
+								alt='Ops Builder'
 								className='h-8 w-auto'
 							/>
 						</Link>
@@ -69,7 +69,7 @@ const Header = () => {
 					/>
 					<div className='fixed top-[4.5rem] left-0 w-full bg-black border-t border-lines/20 z-[1002] sm:hidden flex flex-col p-3 gap-1 shadow-lg'>
 						<Link
-							to='/ops/builder'
+							to='/ops/creator'
 							onClick={() => setMobileMenuOpen(false)}
 							className='flex items-center gap-2 text-white py-3 px-3 rounded-lg hover:bg-white/5 transition-colors'>
 							<img
@@ -151,7 +151,7 @@ const Header = () => {
 								</li>
 								<li>
 									<Link
-										to='/ops/builder'
+										to='/ops/creator'
 										className='hover:underline hover:text-white'>
 										Ops Builder
 									</Link>
